@@ -1,0 +1,15 @@
+# Артефакти Dart SDK та збірки
+.dart_tool/
+build/
+*.exe
+
+# Секрети та локальні налаштування
+.env
+.env.*
+secrets/
+
+# Тимчасові файли ОС та IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
