@@ -1,116 +1,138 @@
 import 'package:store_inventory/store_inventory.dart';
 
-/// Мінімальна вартість позиції для демонстрації фабрики предикатів.
-const double highValueElectronicsThreshold = 5000.0;
-
-/// Артикул для демонстрації безпечного пошуку наявного товару.
-const String sampleExistingSku = 'EL-0045';
-
-/// Артикул для демонстрації безпечного пошуку відсутнього товару.
-const String sampleMissingSku = 'ZZ-9999';
-
-/// Кількість найсвіжіших постачань для демонстрації зворотного сортування.
-const int recentRestocksPreviewCount = 3;
-
-/// Фіксована опорна дата для відтворюваного запуску демонстрації.
+/// Фіксована опорна дата для відтворюваної демонстрації ЛР 2.
 final DateTime demoReferenceDate = DateTime(2026, 12, 26);
 
-/// Точка входу консольного застосунку лабораторної роботи 1.
+/// Точка входу консольного застосунку лабораторної роботи 2.
 void main() {
-  final counter = createProcessingCounter();
-  final validProducts = <ProductRecord>[];
+  final productRepo = Repository<Product>();
   final parseErrors = <String>[];
-  final validationErrors = <String>[];
 
-  for (final line in rawInventoryLines) {
-    final outcome = parseInventoryLine(line);
-    final product = outcome.product;
-
-    if (product == null) {
-      counter.markRejected();
-      parseErrors.add(outcome.error ?? 'Невідома помилка розбору');
-      continue;
+  for (final line in sampleCsvLines) {
+    try {
+      productRepo.add(Product.fromCsv(line));
+    } on FormatException catch (e) {
+      parseErrors.add('${e.message} -> ${e.source}');
+    } on ArgumentError catch (e) {
+      parseErrors.add('Помилка валідації: ${e.message}');
     }
-
-    final violations = validateProduct(
-      product,
-      referenceDate: demoReferenceDate,
-    );
-    if (violations.isNotEmpty) {
-      counter.markRejected();
-      validationErrors.add('${product.sku}: ${violations.join('; ')}');
-      continue;
-    }
-
-    counter.markAccepted();
-    validProducts.add(product);
   }
 
-  final stats = counter.snapshot();
-  print('Оброблено вхідних рядків: ${stats.total}');
-  print('Прийнято валідних записів: ${stats.accepted}');
-  print('Відхилено записів: ${stats.rejected}');
-  print('');
-
-  print('--- Помилки розбору (${parseErrors.length}) ---');
-  for (final error in parseErrors) {
-    print('  [PARSE] $error');
+  print('=== ЛАБОРАТОРНА РОБОТА 2: ООП-МОДЕЛЬ СКЛАДУ ===');
+  print('Завантажено в Repository<Product>: ${productRepo.length} позицій');
+  print('Відхилено пошкоджених рядків: ${parseErrors.length}');
+  for (final err in parseErrors) {
+    print('  [ERR] $err');
   }
   print('');
 
-  print('--- Порушення валідації (${validationErrors.length}) ---');
-  for (final error in validationErrors) {
-    print('  [VALID] $error');
-  }
-  print('');
-
-  final report = buildInventoryReport(
-    validProducts,
-    referenceDate: demoReferenceDate,
-  );
-  print(report);
-
-  final electronicsFilter = createCategoryValuePredicate(
-    category: electronicsCategory,
-    minTotalValue: highValueElectronicsThreshold,
-  );
-  final highValueElectronics = validProducts.where(electronicsFilter).toList();
+  // 1. Деструктуризація запису (record) з кількома метриками
+  final (:skuCount, :totalUnits, :totalValue, :averagePrice) =
+      calculateInventoryMetrics(productRepo.all);
+  print('--- Зведені метрики (деструктуризація record) ---');
+  print('Позицій: $skuCount | Одиниць: $totalUnits');
   print(
-    '--- Фільтр-замикання: "$electronicsCategory" з вартістю >= '
-    '${highValueElectronicsThreshold.toStringAsFixed(currencyDecimalPlaces)} '
-    '$currencyLabel ---',
+    'Загальна вартість: ${totalValue.toStringAsFixed(currencyDecimalPlaces)} $currencyLabel | '
+    'Середня ціна: ${averagePrice.toStringAsFixed(currencyDecimalPlaces)} $currencyLabel',
   );
-  for (final item in highValueElectronics) {
-    final dept = extractSkuDepartment(item.sku) ?? 'N/A';
+  print('');
+
+  // 2. Фабричний конструктор із кешуванням та іменований конструктор zeroStock
+  Product.clearCache();
+  final cachedFirst = Product.cached(
+    sku: 'EL-0777',
+    name: 'Монітор 27"',
+    category: ProductCategory.electronics,
+    quantity: 6,
+    price: 8900.0,
+    lastRestockedAt: DateTime(2026, 12, 1),
+  );
+  final cachedSecond = Product.cached(
+    sku: 'EL-0777',
+    name: 'Інша назва (ігнорується через кеш)',
+    category: ProductCategory.electronics,
+    quantity: 1,
+    price: 100.0,
+    lastRestockedAt: DateTime(2026, 12, 2),
+  );
+  final zeroItem = Product.zeroStock(
+    sku: 'ST-0888',
+    name: 'Степлер металевий',
+    category: ProductCategory.stationery,
+    price: 180.0,
+    lastRestockedAt: DateTime(2026, 11, 10),
+  );
+  print('--- Фабричний кеш та іменований конструктор ---');
+  print(
+    'identical(cachedFirst, cachedSecond) = '
+    '${identical(cachedFirst, cachedSecond)} (cacheSize=${Product.cacheSize})',
+  );
+  print(
+    'zeroStock: $zeroItem (ціна з ПДВ: ${zeroItem.priceWithVat.toStringAsFixed(2)} $currencyLabel)',
+  );
+  print('');
+
+  // 3. Експеримент із == та hashCode у Set
+  final p1 = Product(
+    sku: 'FD-0900',
+    name: 'Шоколад чорний',
+    category: ProductCategory.groceries,
+    quantity: 10,
+    price: 85.0,
+    lastRestockedAt: DateTime(2026, 12, 20),
+  );
+  final p2 = Product(
+    sku: 'FD-0900',
+    name: 'Шоколад чорний',
+    category: ProductCategory.groceries,
+    quantity: 10,
+    price: 85.0,
+    lastRestockedAt: DateTime(2026, 12, 20),
+  );
+  final validSet = <Product>{p1, p2};
+
+  final brokenA = BrokenHashProduct('FD-0900', 'Шоколад чорний');
+  final brokenB = BrokenHashProduct('FD-0900', 'Шоколад чорний');
+  final brokenSet = <BrokenHashProduct>{brokenA, brokenB};
+
+  print('--- Експеримент == та hashCode у Set ---');
+  print('Product: p1 == p2 -> ${p1 == p2}, розмір Set: ${validSet.length}');
+  print(
+    'BrokenHashProduct (без hashCode): a == b -> ${brokenA == brokenB}, '
+    'розмір Set: ${brokenSet.length}',
+  );
+  print('');
+
+  // 4. Запечатана ієрархія StockStatus + switch без default + pattern з when
+  print('--- Стани залишків (sealed switch) та пріоритети (when) ---');
+  for (final item in productRepo.all.take(6)) {
+    final status = item.stockStatus;
+    print('  * ${item.sku.maskedSku} ${item.name}:');
+    print('      Стан: ${describeStockStatus(status)}');
+    print('      Дія:  ${status.recommendAction()}');
     print(
-      '  * ${maskSku(item.sku)} [відділ $dept] ${item.name} — '
-      '${calculateItemValue(item).toStringAsFixed(currencyDecimalPlaces)} '
-      '$currencyLabel',
+      '      Пріоритет: '
+      '${classifyRestockPriority(item, referenceDate: demoReferenceDate)}',
     );
   }
   print('');
 
-  final newestRestocks = sortByRestockDate(validProducts, ascending: false);
-  print(
-    '--- $recentRestocksPreviewCount найсвіжіші постачання '
-    '(сортування за датою, ascending: false) ---',
-  );
-  for (final item in newestRestocks.take(recentRestocksPreviewCount)) {
-    print(
-      '  * ${formatIsoDate(item.lastRestockedAt)} — ${maskSku(item.sku)} '
-      '${item.name} (${item.quantity} шт.)',
+  // 5. Домішка Auditable у двох різних класах (Product і Supplier)
+  final supplierRepo = Repository<Supplier>()
+    ..add(
+      Supplier(
+        code: 'SUP-01',
+        companyName: 'ТОВ «ТехноПостач»',
+        city: 'Харків',
+      ),
     );
+  print('--- Домішка Auditable для різних гілок ієрархії ---');
+  final sampleProduct = productRepo.findById('EL-0045');
+  final sampleSupplier = supplierRepo.findById('SUP-01');
+  if (sampleProduct != null) {
+    print('  Товар:        ${sampleProduct.buildAuditTag()}');
   }
-  print('');
-
-  final found = findProductBySku(validProducts, sampleExistingSku);
-  final missing = findProductBySku(validProducts, sampleMissingSku);
-  print(
-    'Пошук $sampleExistingSku: '
-    '${found == null ? 'не знайдено' : '${found.name} (${found.quantity} шт.)'}',
-  );
-  print(
-    'Пошук $sampleMissingSku: '
-    '${missing == null ? 'не знайдено' : missing.name}',
-  );
+  if (sampleSupplier != null) {
+    print('  Постачальник: ${sampleSupplier.buildAuditTag()}');
+  }
 }
