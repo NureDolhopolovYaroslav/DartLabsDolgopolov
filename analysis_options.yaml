@@ -3,5 +3,7 @@ include: package:lints/recommended.yaml
 linter:
   rules:
     - avoid_dynamic_calls
+    - discarded_futures
     - prefer_single_quotes
     - public_member_api_docs
+    - unawaited_futures
