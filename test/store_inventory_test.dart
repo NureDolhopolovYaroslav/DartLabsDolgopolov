@@ -1,131 +1,166 @@
+import 'dart:async';
+
 import 'package:store_inventory/store_inventory.dart';
 import 'package:test/test.dart';
 
 void main() {
-  final referenceDate = DateTime(2026, 12, 26);
+  group('AsyncRepository — асинхронні операції та помилки', () {
+    late AsyncRepository<Product> repo;
+    final sampleProduct = Product(
+      sku: 'EL-0777',
+      name: 'Веб-камера HD',
+      category: ProductCategory.electronics,
+      quantity: 8,
+      price: 1250.0,
+      lastRestockedAt: DateTime(2026, 12, 20),
+    );
 
-  group('Лабораторна робота 2: ООП-модель предметної області', () {
-    setUp(Product.clearCache);
-
-    test('Product.fromCsv розбирає коректний рядок і кидає FormatException на битий', () {
-      final product = Product.fromCsv(
-        'EL-0045;Клавіатура механічна;Електроніка;4;2850.00;2026-11-28',
+    setUp(() {
+      repo = AsyncRepository<Product>(
+        initialItems: createSampleProducts(),
+        simulatedDelay: const Duration(milliseconds: 10),
       );
-      expect(product.sku, equals('EL-0045'));
-      expect(product.category, equals(ProductCategory.electronics));
-      expect(product.totalValue, closeTo(11400.0, 0.001));
-      expect(product.priceWithVat, closeTo(3420.0, 0.001));
+    });
 
+    test('save, load та delete коректно змінюють стан сховища', () async {
+      await repo.save(sampleProduct);
+      final loaded = await repo.load('EL-0777');
+      expect(loaded, equals(sampleProduct));
+
+      final deleted = await repo.delete('EL-0777');
+      expect(deleted, equals(sampleProduct));
+      expect(await repo.load('EL-0777'), isNull);
+    });
+
+    test('loadOrThrow кидає StateError для відсутнього артикула', () async {
+      await expectLater(
+        repo.loadOrThrow('ZZ-9999'),
+        throwsA(isA<StateError>()),
+      );
+    });
+
+    test('одночасне виконання суттєво швидше за послідовне', () async {
+      final result = await measureSequentialVsConcurrent(
+        delay: const Duration(milliseconds: 80),
+      );
+      expect(result.concurrentMs, lessThan(result.sequentialMs));
+    });
+
+    test('compareWaitErrorHandling зберігає часткові результати у ParallelWaitError', () async {
+      final comparison = await compareWaitErrorHandling(
+        delay: const Duration(milliseconds: 15),
+      );
       expect(
-        () => Product.fromCsv('FD-0504;Цукор;Продукти;30;42.50;2026-02-30'),
-        throwsFormatException,
+        comparison.futureWaitOutcome,
+        contains('Перехоплено лише першу помилку'),
       );
+      expect(comparison.parallelWaitSuccessCount, equals(2));
+      expect(comparison.parallelWaitErrorCount, equals(1));
+      expect(comparison.parallelWaitValues[0], equals('OK:A'));
+      expect(comparison.parallelWaitValues[1], isNull);
+      expect(comparison.parallelWaitValues[2], equals('OK:C'));
     });
+  });
 
-    test('Product.cached повертає ідентичний екземпляр для однакового SKU', () {
-      final a = Product.cached(
-        sku: 'EL-0001',
-        name: 'Товар A',
-        category: ProductCategory.electronics,
-        quantity: 5,
-        price: 100.0,
-        lastRestockedAt: DateTime(2026, 12, 1),
-      );
-      final b = Product.cached(
-        sku: 'EL-0001',
-        name: 'Інша назва',
-        category: ProductCategory.electronics,
-        quantity: 99,
-        price: 999.0,
-        lastRestockedAt: DateTime(2026, 12, 2),
-      );
-      expect(identical(a, b), isTrue);
-      expect(Product.cacheSize, equals(1));
-    });
-
+  group('Потоки даних Stream та StreamController', () {
     test(
-      '== та hashCode коректно працюють у Set, а без hashCode Set має дублікат',
-      () {
-        final p1 = Product(
-          sku: 'FD-0100',
-          name: 'Кава',
-          category: ProductCategory.groceries,
-          quantity: 10,
-          price: 500.0,
-          lastRestockedAt: DateTime(2026, 12, 10),
+      'генератор watchAll є лінивим і видає товари в очікуваному порядку',
+      () async {
+        final repo = AsyncRepository<Product>(
+          initialItems: createSampleProducts().take(3),
+          simulatedDelay: const Duration(milliseconds: 5),
         );
-        final p2 = Product(
-          sku: 'FD-0100',
-          name: 'Кава',
-          category: ProductCategory.groceries,
-          quantity: 10,
-          price: 500.0,
-          lastRestockedAt: DateTime(2026, 12, 10),
-        );
-        expect(<Product>{p1, p2}.length, equals(1));
 
-        final b1 = BrokenHashProduct('FD-0100', 'Кава');
-        final b2 = BrokenHashProduct('FD-0100', 'Кава');
-        expect(b1 == b2, isTrue);
-        expect(<BrokenHashProduct>{b1, b2}.length, equals(2));
+        var started = false;
+        final stream = repo.watchAll(
+          interval: const Duration(milliseconds: 5),
+          onStarted: () => started = true,
+        );
+
+        expect(started, isFalse);
+
+        await expectLater(
+          stream.map((p) => p.sku),
+          emitsInOrder(['EL-0012', 'EL-0045', 'FD-0201', emitsDone]),
+        );
+        expect(started, isTrue);
       },
     );
 
-    test('sealed StockStatus і pattern matching з охоронцем when працюють коректно', () {
-      final outOfStock = Product.zeroStock(
-        sku: 'EL-0103',
-        name: 'Павербанк',
-        category: ProductCategory.electronics,
-        price: 1690.0,
-        lastRestockedAt: DateTime(2026, 9, 15),
-      );
-      expect(outOfStock.stockStatus, isA<OutOfStock>());
-      expect(
-        describeStockStatus(outOfStock.stockStatus),
-        contains('Відсутній'),
-      );
-      expect(
-        classifyRestockPriority(outOfStock, referenceDate: referenceDate),
-        startsWith('КРИТИЧНИЙ'),
-      );
-
-      final expensiveLow = Product(
-        sku: 'EL-0045',
-        name: 'Клавіатура',
-        category: ProductCategory.electronics,
-        quantity: 4,
-        price: 2850.0,
-        lastRestockedAt: DateTime(2026, 12, 1),
-      );
-      expect(
-        classifyRestockPriority(expensiveLow, referenceDate: referenceDate),
-        startsWith('ТЕРМІНОВИЙ'),
-      );
-    });
-
-    test('Repository<T extends Identifiable> та домішка Auditable працюють для різних класів', () {
-      final repo = Repository<Product>()
+    test('StreamController буферизує 3 події, додані до підписки', () async {
+      final controller = StreamController<InventoryEvent>();
+      final now = DateTime(2026, 12, 26);
+      controller
+        ..add(StockReceivedEvent(sku: 'EL-0012', occurredAt: now, delta: 5))
+        ..add(StockDispatchedEvent(sku: 'EL-0045', occurredAt: now, delta: 1))
         ..add(
-          Product(
-            sku: 'ST-0404',
-            name: 'Папір A4',
-            category: ProductCategory.stationery,
-            quantity: 40,
-            price: 265.0,
-            lastRestockedAt: DateTime(2026, 12, 15),
-          ),
+          LowStockWarningEvent(sku: 'EL-0045', occurredAt: now, remaining: 3),
         );
-      final found = repo.findById('ST-0404');
-      expect(found, isNotNull);
-      expect(found?.buildAuditTag(), equals('[AUDIT:ST-0404] Папір A4'));
+      final closeFuture = controller.close();
 
-      final supplier = Supplier(
-        code: 'SUP-01',
-        companyName: 'ТОВ «Постач»',
-        city: 'Харків',
+      await expectLater(
+        controller.stream.map((e) => e.sku),
+        emitsInOrder(['EL-0012', 'EL-0045', 'EL-0045', emitsDone]),
       );
-      expect(supplier.matchesQuery('постач'), isTrue);
-      expect(supplier.buildAuditTag(), contains('SUP-01'));
+      await closeFuture;
     });
+
+    test('повторна підписка на одноразовий потік кидає StateError', () async {
+      final controller = StreamController<int>();
+      final sub = controller.stream.listen((_) {});
+      expect(() => controller.stream.listen((_) {}), throwsStateError);
+      await sub.cancel();
+      await controller.close();
+    });
+
+    test(
+      'buildAlertFeed фільтрує, трансформує та обмежує кількість подій',
+      () async {
+        final now = DateTime(2026, 12, 26);
+        final source = Stream<InventoryEvent>.fromIterable([
+          StockReceivedEvent(sku: 'EL-0012', occurredAt: now, delta: 10),
+          StockDispatchedEvent(sku: 'EL-0045', occurredAt: now, delta: 2),
+          LowStockWarningEvent(sku: 'ST-0419', occurredAt: now, remaining: 2),
+          LowStockWarningEvent(sku: 'FD-0215', occurredAt: now, remaining: 1),
+        ]);
+
+        await expectLater(
+          buildAlertFeed(source, maxAlerts: 2),
+          emitsInOrder([
+            '[DISPATCH] EL-0045: списано 2 шт.',
+            '[ALERT] ST-0419: критичний залишок (2 шт.)',
+            emitsDone,
+          ]),
+        );
+      },
+    );
+  });
+
+  group('Ізоляти (Isolate.run)', () {
+    test(
+      'зміна глобальної змінної в Isolate.run не впливає на головний ізолят',
+      () async {
+        final result = await testGlobalMutationInIsolate();
+        expect(
+          result.valueInWorkerIsolate,
+          equals(isolateAttemptedCounterValue),
+        );
+        expect(result.valueInMainIsolate, equals(0));
+      },
+    );
+
+    test(
+      'computeHeavyInventoryChecksum повертає однаковий результат в ізоляті',
+      () async {
+        final bench = await benchmarkHeavyChecksum(
+          upperBound: 50000,
+          batches: 2,
+        );
+        expect(
+          bench.checksumValue,
+          equals(computeHeavyInventoryChecksum(50000)),
+        );
+      },
+    );
   });
 }
