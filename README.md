@@ -1,36 +1,17 @@
-# store_inventory — Складські залишки крамниці (Лабораторна робота 4)
+# store_inventory (ЛР 4)
 
-Завершальний етап наскрізного проєкту з дисципліни **«Програмування мовою Dart»**  
-Варіант 5: **Складські залишки крамниці**.  
-Виконав: ст. гр. ПЗПІ-23-10 Долгополов Я. С.
+Варіант 5 - складські залишки крамниці (CLI-утиліта, файли, REST API і HTTP-сервіс на `shelf`).  
+Виконав: Долгополов Я. С., ПЗПІ-23-10.
 
-## Структура проєкту
+## Як влаштований проєкт
 
-```text
-store_inventory/
-  bin/
-    store_inventory.dart   # Точка входу консольного застосунку (CLI)
-    server.dart            # Точка входу HTTP-сервісу на shelf
-  lib/
-    store_inventory.dart   # Публічний фасад пакета (директиви export)
-    src/
-      models.dart          # Доменні моделі та ручні toJson / fromJson
-      storage.dart         # JSON-сховище (p.join) та потоковий openRead()
-      remote_client.dart   # REST API клієнт (http.Client) із 3 рівнями відмов
-      cli.dart             # Розбір команд і опцій через package:args
-      server.dart          # Маршрути shelf_router і middleware журналювання
-  test/
-    store_inventory_test.dart
-  docs/
-  analysis_options.yaml
-  CHANGELOG.md
-  pubspec.yaml
-  README.md
-```
+У каталозі `bin/` лежать тільки точки входу: `bin/store_inventory.dart` (викликає `runCli` і виставляє `exitCode`) та `bin/server.dart` (запускає сервер `shelf`). Файл `lib/store_inventory.dart` є фасадом пакета з директивами `export`. Уся реалізація схована в `lib/src/`: `models.dart` (моделі й ручні `toJson`/`fromJson`), `storage.dart` (JSON-сховище і потокове `openRead`), `remote_client.dart` (HTTP-клієнт зовнішнього API), `cli.dart` (`args`), `server.dart` (`shelf` і `shelf_router`). У `test/store_inventory_test.dart` лежать 14 модульних тестів із `MockClient`.
 
-## Інструкція запуску
+Усю логіку тримаю в `lib/src/`, а не в `bin/`, бо код із `bin/` не можна імпортувати в тестах.
 
-### 1. Підготовка та перевірки якості
+## Як запустити
+
+Перевірки:
 ```bash
 dart pub get
 dart format --output=none --set-exit-if-changed .
@@ -38,7 +19,7 @@ dart analyze
 dart test
 ```
 
-### 2. Запуск консольного застосунку (CLI)
+CLI:
 ```bash
 dart run bin/store_inventory.dart --help
 dart run bin/store_inventory.dart list
@@ -47,53 +28,44 @@ dart run bin/store_inventory.dart stats
 dart run bin/store_inventory.dart sync --limit 3
 ```
 
-### 3. Компіляція в нативний виконуваний файл (AOT)
+Компіляція в `.exe`:
 ```bash
 dart compile exe bin/store_inventory.dart -o build/store_inventory.exe
-./build/store_inventory.exe stats
+.\build\store_inventory.exe stats
 ```
 
-### 4. Запуск HTTP-сервісу (`shelf`) та приклади запитів
+HTTP-сервер (`http://127.0.0.1:8080`):
 ```bash
 dart run bin/server.dart
 ```
 
-Приклади запитів (після запуску на `http://127.0.0.1:8080`):
+Приклади запитів до сервера:
 ```bash
-# Отримання всіх товарів або з фільтрацією
 curl "http://127.0.0.1:8080/items"
 curl "http://127.0.0.1:8080/items?category=electronics&lowStock=true"
-
-# Отримання за артикулом (200 OK / 404 Not Found)
 curl "http://127.0.0.1:8080/items/EL-0045"
 curl "http://127.0.0.1:8080/items/ZZ-9999"
-
-# Створення нового товару (201 Created / 400 Bad Request)
-curl -X POST "http://127.0.0.1:8080/items" \
-  -H "Content-Type: application/json" \
-  -d '{"sku":"ST-0777","name":"Ручка гелева","category":"stationery","quantity":50,"price":28.5,"lastRestockedAt":"2026-12-20T00:00:00Z"}'
+curl -X POST "http://127.0.0.1:8080/items" -H "Content-Type: application/json" -d "{\"sku\":\"ST-0777\",\"name\":\"Ручка гелева\",\"category\":\"stationery\",\"quantity\":50,\"price\":28.5,\"lastRestockedAt\":\"2026-12-20T00:00:00Z\"}"
 ```
 
-## Обґрунтування прийнятих проєктних рішень
+## Прийняті рішення
 
-### 1. Канонічна структура пакета та розподіл `bin/` і `lib/`
-- Усі модулі реалізації перенесено в `lib/src/`, а публічний контракт відкрито через єдиний фасад `lib/store_inventory.dart`.
-- У каталозі `bin/` залишено виключно тонкі точки входу (`store_inventory.dart` і `server.dart`). Логіку заборонено тримати в `bin/`, бо файли звідти неможливо імпортувати в модульних тестах (`test/`).
+**Файли й JSON.** Шляхи будую через `p.join` (щоб не прив'язуватися до `\` на Windows). Для великих CSV зробив читання через `openRead().transform(utf8.decoder).transform(const LineSplitter())`, щоб не вантажити файл цілком у пам'ять. `toJson` / `fromJson` написав вручну з перевірками типів замість кодогенерації.
 
-### 2. Обґрунтування залежностей із `pub.dev`
-Пакет `test` розміщено у `dev_dependencies`, оскільки він потрібен лише на етапі розробки й прогону тестів і не повинен потрапляти в залежності кінцевого застосунку або споживачів бібліотеки.
+**Зовнішній REST API.** Використав відкритий `https://dummyjson.com/products` (ключ не потрібен). Запити йдуть через `http.Client`, який передається в конструктор (для підміни на `MockClient` у тестах) і закривається в `finally`. Окремо обробляю три рівні помилок: обрив мережі (`SocketException`/`ClientException`), статус не `2xx` і битий JSON (`FormatException`).
 
-| Пакет | Розділ | Призначення | Розглянуті альтернативи | Чому обрано саме цей пакет |
-|---|---|---|---|---|
-| `path` (`^1.9.0`) | `dependencies` | Кросплатформна побудова шляхів (`p.join`) | Ручна конкатенація рядків з `/` або `\` | Офіційний пакет Dart; коректно обробляє роздільники Windows і POSIX |
-| `args` (`^2.6.0`) | `dependencies` | Парсинг команд, опцій і генерація `--help` | Ручний перебір `List<String> arguments` | Офіційний пакет Dart із підтримкою підкоманд, прапорців та автогенерації довідки |
-| `http` (`^1.2.2`) | `dependencies` | Клієнт REST API (`http.Client`) і `MockClient` для тестів | `dart:io` `HttpClient`, `dio` | Офіційний легкий пакет Dart із вбудованим `MockClient` для підміни мережі в тестах |
-| `shelf` (`^1.4.2`) | `dependencies` | HTTP-сервер, `Pipeline` та `Middleware` журналювання | Низькорівневий `dart:io` `HttpServer`, `dart_frog` | Офіційний серверний стандарт екосистеми Dart, легко тестується без відкриття сокета |
-| `shelf_router` (`^1.1.4`) | `dependencies` | Декларативна маршрутизація (`/items`, `/items/<id>`) | Ручний `switch` по `request.url.pathSegments` | Офіційне доповнення до `shelf` із чистим виділенням параметрів маршруту |
-| `lints` (`^6.0.0`) | `dev_dependencies` | Статичний аналіз (`package:lints/recommended.yaml`) | `very_good_analysis` | Офіційний стандарт команди Dart, вимога п. 1.2 методичних вказівок |
-| `test` (`^1.25.6`) | `dev_dependencies` | Модульне тестування (`group`, `setUp`, матчери) | Ручні перевірки `assert` | Офіційний тестовий фреймворк Dart; потрібен лише при розробці (`dev_dependencies`) |
+**HTTP-сервіс.** На `shelf` + `shelf_router` підняв `GET /items`, `GET /items/<id>` (200/404), `POST /items` (201/400), `DELETE /items/<id>`, middleware для логування запитів і заголовок `application/json; charset=utf-8`.
 
-### 3. Вживання оператора `!`, ключового слова `late` та типу `dynamic`
-- **Оператор `!`:** у коді проєкту **не використовується (0 вживань)**.
-- **Ключове слово `late`:** використовується **лише в тестах** (`test/store_inventory_test.dart`) для фікстур `tempDir`, `repository`, `logs`, `handler`, які ініціалізуються в `setUp()` перед кожним тестом. У робочому коді (`lib/`, `bin/`) `late` не застосовується.
-- **Тип `dynamic`:** у сигнатурах і коді **не використовується (0 явних вживань)**. Результат `jsonDecode(...)` одразу приймається у змінну типу `Object?` із подальшими перевірками типів (`is Map<Object?, Object?>`, `is List<Object?>`, `is String`, `is int`, `is num`) у ручному `Product.fromJson`.
+## Використання `!`, `late`, `dynamic`
+
+Оператор `!` не використовується. Ключове слово `late` використано тільки в `test/store_inventory_test.dart` для змінних `tempDir`, `repository`, `logs`, `handler`, які ініціалізуються в `setUp()` (у робочому коді `lib/` і `bin/` його немає). Тип `dynamic` явно в коді не використовується: результат `jsonDecode` одразу кладу в `Object?` і перевіряю через `is`.
+
+## Залежності з pub.dev
+
+Пакет `test` виніс у `dev_dependencies` (разом із `lints`), бо в рантаймі готової програми тести не потрібні.
+
+Пакет `path` (`dependencies`) використав для кросплатформних шляхів через `p.join` замість ручного склеювання рядків. Пакет `args` (`dependencies`) - для розбору команд, прапорців і автодовідки `--help` замість ручного парсингу `List<String>`.
+
+Пакет `http` (`dependencies`) обрав для запитів через `http.Client` і готового `MockClient` у тестах (розглядав `dio` і `dart:io HttpClient`, але `http` простіший і офіційний). Пакети `shelf` і `shelf_router` (`dependencies`) використав для HTTP-сервера, middleware та маршрутизації (альтернатива - писати все вручну на `dart:io HttpServer` або брати важчий `dart_frog`).
+
+Пакети `lints` і `test` (`dev_dependencies`) - офіційні пакети Dart для статичного аналізу і модульних тестів.
